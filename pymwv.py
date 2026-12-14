@@ -79,9 +79,18 @@ class MWVD():
         else:
             return extent.Difference(domBoundary)
 
-    def getMWVLayer(self,  sites,  outDS,  layerName, extent):
+    def getMWVLayer(self,  sites,  outDS,  layerName, extent, spatial_ref=None):
         polygons = self.get_dominance_polygons(sites,extent)
-        outLayer = outDS.CreateLayer(layerName, geom_type=ogr.wkbPolygon, options=["OVERWRITE=YES"] )
+        for layer_index in range(outDS.GetLayerCount()):
+            if outDS.GetLayerByIndex(layer_index).GetName() == layerName:
+                if outDS.DeleteLayer(layer_index) != ogr.OGRERR_NONE:
+                    raise RuntimeError(f"Could not replace output layer '{layerName}'.")
+                break
+        outLayer = outDS.CreateLayer(
+            layerName, srs=spatial_ref, geom_type=ogr.wkbPolygon
+        )
+        if outLayer is None:
+            raise RuntimeError(f"Could not create output layer '{layerName}'.")
         for dominance in polygons:
             # Get the output Layer's Feature Definition
             featureDefn = outLayer.GetLayerDefn()
@@ -90,8 +99,10 @@ class MWVD():
             # Set new geometry
             outFeature.SetGeometry(dominance)
             # Add new feature to output Layer
-            outLayer.CreateFeature(outFeature)
-        outDS.SyncToDisk()
+            if outLayer.CreateFeature(outFeature) != ogr.OGRERR_NONE:
+                raise RuntimeError(f"Could not write a feature to output layer '{layerName}'.")
+        if outDS.SyncToDisk() != ogr.OGRERR_NONE:
+            raise RuntimeError(f"Could not flush output layer '{layerName}' to disk.")
         return outLayer
 
     def get_dominance_polygons(self, sites, extent):
@@ -122,17 +133,18 @@ class MWVD():
             
     def getLayerExtent(self, ds,  layerName):
         layer=ds.GetLayerByName(layerName)
-        extent=ogr.Geometry( ogr.wkbPolygon)
-        lring=ogr.Geometry( ogr.wkbLinearRing)
-        le=layer.GetExtent()
-        lring.AddPoint(le[0], le[0])
-        lring.AddPoint(le[0], le[3])
-        lring.AddPoint(le[1], le[3])
-        lring.AddPoint(le[1], le[0])
-        lring.AddPoint(le[0], le[0])
-        extent.AddGeometry(lring)
-        d=abs(le[0]-le[2])
-        extent=extent.Buffer(d/10., 0)
+        minx, maxx, miny, maxy = layer.GetExtent()
+        padding = max(maxx - minx, maxy - miny) / 10.
+        if padding == 0:
+            padding = 1.
+        ring=ogr.Geometry(ogr.wkbLinearRing)
+        ring.AddPoint(minx-padding, miny-padding)
+        ring.AddPoint(minx-padding, maxy+padding)
+        ring.AddPoint(maxx+padding, maxy+padding)
+        ring.AddPoint(maxx+padding, miny-padding)
+        ring.AddPoint(minx-padding, miny-padding)
+        extent=ogr.Geometry(ogr.wkbPolygon)
+        extent.AddGeometry(ring)
         return extent
         
     def get_sites_from_coords_weights(self, points, weights):
@@ -187,21 +199,8 @@ if __name__=="__main__":
     else:
         runObj=MWVD()
         outDS=ogr.Open(sys.argv[1], 1)
+        inputLayer=outDS.GetLayerByName(sys.argv[2])
         sites=runObj.readSitesFromLayer(outDS, sys.argv[2], sys.argv[3])
         extent=runObj.getLayerExtent(outDS,  sys.argv[2])
-        runObj.getMWVLayer(sites, outDS, sys.argv[4], extent)
+        runObj.getMWVLayer(sites, outDS, sys.argv[4], extent, inputLayer.GetSpatialRef())
         del outDS
-        
-
-    points = [
-        (1, 1),
-        (3, 2),
-        (5, 1),
-        (4, 4),
-        (2, 5)
-    ]
-    weights = [1.11, 1.12, 1.13, 1.1, 1.2] 
-
-    mwvd = MWVD()
-    polygons = mwvd.getMWVPolygons(points, weights)
-    print([p.ExportToWkt() for p in polygons])

@@ -6,8 +6,11 @@ platforms = ["linux-64"]
 version = "0.1.0"
 
 [tasks]
+generate-ui = "pyuic6 ui/main_window.ui -o ui/main_window_ui.py"
+start = { cmd = "python pymwv_app.py", depends-on = ["generate-ui"] }
 
 [dependencies]
 gdal = ">=3.12.2,<4"
 folium = ">=0.20.0,<0.21"
 geopandas = ">=1.1.2,<2"
+pyqt6 = ">=6.8,<7"
